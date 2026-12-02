@@ -247,19 +247,21 @@
                                 const appendDataPointCount = Math.round((appendPointsPerSecond * d) / 1000)
 
                                 // Append data implementation for SciChart
-                                const dataAppend = new Array(channels)
-                                    .fill(0)
-                                    .map(() => [new Float64Array(appendDataPointCount), new Float64Array(appendDataPointCount)])
+                                // The X values are the same for every channel, so they are generated once per frame into one
+                                // shared array, as in the LCJS test (test-lcjs.html). This keeps the per-frame data generation
+                                // the same in both tests, so the streaming results compare the charts rather than the test code.
+                                const dataAppendX = new Float64Array(appendDataPointCount)
+                                const dataAppend = new Array(channels).fill(0).map(() => new Float64Array(appendDataPointCount))
                                 for (let i = 0; i < appendDataPointCount; i += 1) {
                                     x += 1
                                     iSample = (iSample + 1) % dataSetSize
+                                    dataAppendX[i] = x
                                     for (let ch = 0; ch < channels; ch += 1) {
-                                        dataAppend[ch][0][i] = x
-                                        dataAppend[ch][1][i] = dataSetsY[ch][iSample]
+                                        dataAppend[ch][i] = dataSetsY[ch][iSample]
                                     }
                                 }
                                 for (let ch = 0; ch < channels; ch += 1) {
-                                    dataSeriesList[ch].appendRange(dataAppend[ch][0], dataAppend[ch][1])
+                                    dataSeriesList[ch].appendRange(dataAppendX, dataAppend[ch])
                                     if (!fifoSupported) {
                                         dataSeriesList[ch].removeRange(0, appendDataPointCount)
                                         xAxis.visibleRange = new NumberRange(x - dataSetSize, x)
