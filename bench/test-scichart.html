@@ -9,7 +9,7 @@
                 localStorage.setItem('IS_WEB_GPU', '1')
             } catch (e) {}
         </script>
-        <script src="https://cdn.jsdelivr.net/npm/scichart@6.0.15/index.min.js" crossorigin="anonymous"></script>
+        <script src="lib/scichart-6.0.19/index.min.js"></script>
         <style>
             body {
                 margin: 0px;
@@ -52,7 +52,7 @@
 
             SciChartDefaults.useNativeText = true
             SciChartSurface.configure({
-                wasmUrl: 'https://cdn.jsdelivr.net/npm/scichart@6.0.15/_wasm/scichart.wasm',
+                wasmUrl: 'lib/scichart-6.0.19/_wasm/scichart.wasm',
             })
 
             window.testSetup().then(({ channels, dataSetSize, appendPointsPerSecond, appendTestDurationMs, feature, maxCapacityTest, maxCapacityChunkSize: configuredMaxCapacityChunkSize }) => {
