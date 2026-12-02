@@ -81,7 +81,8 @@
                 })
 
                 // NOTE: Some scichart js features do not support FiFo (first in first out), in which case data cleaning has to be handled manually by user
-                const fifoSupported = feature !== 'spline'
+                // Spline now uses FIFO too: the spline issue with fifoCapacity was fixed in SciChart.js v6.0.19.
+                const fifoSupported = true
 
                 window.testPerform = async () => {
                     // loading speed test
