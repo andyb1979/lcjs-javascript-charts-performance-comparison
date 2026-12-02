@@ -122,6 +122,10 @@
                         const dataSeries = new XyDataSeries(wasmContext, {
                             dataIsSortedInX: true,
                             containsNaN: false,
+                            // X steps by exactly 1 per sample, so the data is evenly spaced in X. This hint allows SciChart to
+                            // choose more optimal algorithms.
+                            // See https://www.scichart.com/documentation/js/current/2d-charts/performance-tips/performance-tips-and-tricks/#12-specify-data-distribution--properties
+                            dataEvenlySpacedInX: true,
                             fifoCapacity: fifoSupported ? dataSetSize : undefined,
                         })
                         const rendSeries =
