@@ -48,6 +48,7 @@
                 EXyDirection,
                 RubberBandXyZoomModifier,
                 WebGpuHelper,
+                EUseWasm64,
             } = SciChart
 
             SciChartDefaults.useNativeText = true
@@ -83,6 +84,14 @@
                 // NOTE: Some scichart js features do not support FiFo (first in first out), in which case data cleaning has to be handled manually by user
                 // Spline now uses FIFO too: the spline issue with fifoCapacity was fixed in SciChart.js v6.0.19.
                 const fifoSupported = true
+
+                // Use the 64-bit wasm build (scichart-64.wasm) when the series data is expected to need more than 3 GB.
+                // wasm32 is limited to a 4 GB heap, so 3 GB leaves headroom for SciChart's other buffers.
+                // Expected memory: 16 bytes per point for line-type series (X and Y stored as doubles), and 40 bytes per point
+                // for scatter, which also makes a copy of every point when drawing.
+                const bytesPerPoint = feature === 'scatter' ? 40 : 16
+                const expectedMemoryBytes = channels * dataSetSize * bytesPerPoint
+                SciChartDefaults.useWasm64 = expectedMemoryBytes > 3 * 1024 ** 3 ? EUseWasm64.Auto : EUseWasm64.Never
 
                 window.testPerform = async () => {
                     // loading speed test
