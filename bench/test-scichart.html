@@ -35,7 +35,7 @@
                 ZoomPanModifier,
                 ZoomExtentsModifier,
                 MouseWheelZoomModifier,
-                XyDataSeries,
+                TableDataSeries,
                 FastLineRenderableSeries,
                 FastMountainRenderableSeries,
                 SplineLineRenderableSeries,
@@ -68,7 +68,7 @@
                     xs[i] = i
                 }
                 const dataSetsY = maxCapacityTest ? undefined : new Array(channels).fill(0).map((_, ch) => {
-                    // NOTE: Float64Array on purpose (x and y). SciChart v6's XyDataSeries.appendRange is typed
+                    // NOTE: Float64Array on purpose (x and y). SciChart v6's TableDataSeries.appendRangeN is typed
                     // `NumberArray = number[] | Float64Array` and stores values as doubles (SCRTDoubleVector), so Float64 is its
                     // native input. Float32Array y values are not supported
                     const ys = new Float64Array(dataSetSize)
@@ -87,10 +87,10 @@
 
                 // Use the 64-bit wasm build (scichart-64.wasm) when the series data is expected to need more than 3 GB.
                 // wasm32 is limited to a 4 GB heap, so 3 GB leaves headroom for SciChart's other buffers.
-                // Expected memory: 16 bytes per point for line-type series (X and Y stored as doubles), and 40 bytes per point
-                // for scatter, which also makes a copy of every point when drawing.
-                const bytesPerPoint = feature === 'scatter' ? 40 : 16
-                const expectedMemoryBytes = channels * dataSetSize * bytesPerPoint
+                // Expected memory: the TableDataSeries stores X once (8 bytes per row, as a double) and one Y value per channel
+                // (8 bytes each). Scatter also makes a copy of every point when drawing (24 more bytes per point per channel).
+                const bytesPerRow = 8 + channels * (feature === 'scatter' ? 32 : 8)
+                const expectedMemoryBytes = dataSetSize * bytesPerRow
                 SciChartDefaults.useWasm64 = expectedMemoryBytes > 3 * 1024 ** 3 ? EUseWasm64.Auto : EUseWasm64.Never
 
                 window.testPerform = async () => {
@@ -124,23 +124,29 @@
                     // sciChartSurface.chartModifiers.add(rubberBandZoomModifier)
                     // sciChartSurface.chartModifiers.add(mouseWheelZoomModifier)
 
-                    const dataSeriesList = []
+                    // One TableDataSeries holds every channel: one shared X column and one Y column per channel ("y0", "y1", ...).
+                    // All channels share the same X values, so storing X once (as the LCJS test does with one DataSet) reduces the
+                    // data stored and appended. Each renderable series draws its own column, selected with yArrayFilter.
+                    // See https://www.scichart.com/documentation/js/current/2d-charts/chart-types/data-series-api/data-series-api-overview/#dataseries-types
+                    const dataSeries = new TableDataSeries(wasmContext, {
+                        arrayCount: channels,
+                        valueNames: new Array(channels).fill(0).map((_, ch) => `y${ch}`),
+                        dataIsSortedInX: true,
+                        containsNaN: false,
+                        // X steps by exactly 1 per sample, so the data is evenly spaced in X. This hint allows SciChart to
+                        // choose more optimal algorithms.
+                        // See https://www.scichart.com/documentation/js/current/2d-charts/performance-tips/performance-tips-and-tricks/#12-specify-data-distribution--properties
+                        dataEvenlySpacedInX: true,
+                        fifoCapacity: fifoSupported ? dataSetSize : undefined,
+                    })
                     const rendSeriesList = []
                     for (let ch = 0; ch < channels; ch += 1) {
                         const yMin = ch
-                        const dataSeries = new XyDataSeries(wasmContext, {
-                            dataIsSortedInX: true,
-                            containsNaN: false,
-                            // X steps by exactly 1 per sample, so the data is evenly spaced in X. This hint allows SciChart to
-                            // choose more optimal algorithms.
-                            // See https://www.scichart.com/documentation/js/current/2d-charts/performance-tips/performance-tips-and-tricks/#12-specify-data-distribution--properties
-                            dataEvenlySpacedInX: true,
-                            fifoCapacity: fifoSupported ? dataSetSize : undefined,
-                        })
                         const rendSeries =
                             feature === 'scatter'
                                 ? new XyScatterRenderableSeries(wasmContext, {
                                       dataSeries,
+                                      yArrayFilter: ch,
                                       pointMarker: new EllipsePointMarker(wasmContext, {
                                           width: 3,
                                           height: 3,
@@ -150,25 +156,29 @@
                                 : feature === 'area'
                                   ? new FastMountainRenderableSeries(wasmContext, {
                                         dataSeries,
+                                        yArrayFilter: ch,
                                         strokeThickness: 2,
                                         zeroLineY: yMin,
                                     })
                                   : feature === 'spline'
                                     ? new SplineLineRenderableSeries(wasmContext, {
                                           dataSeries,
+                                          yArrayFilter: ch,
                                           strokeThickness: 2,
                                           interpolationPoints: 20,
                                       })
                                     : new FastLineRenderableSeries(wasmContext, {
                                           dataSeries,
+                                          yArrayFilter: ch,
                                           strokeThickness: 2,
                                           isDigitalLine: feature === 'step' ? true : false,
                                       })
                         sciChartSurface.renderableSeries.add(rendSeries)
-                        dataSeriesList.push(dataSeries)
                         rendSeriesList.push(rendSeries)
-                        if (maxCapacityTest) continue
-                        dataSeries.appendRange(xs, dataSetsY[ch])
+                    }
+                    if (!maxCapacityTest) {
+                        // appendRangeN appends the shared X values and every channel's Y values in one call.
+                        dataSeries.appendRangeN(xs, dataSetsY)
                         // SciChart v6's wasm engine can silently drop data on very large appendRange
                         // calls (observed: crashes with "table index is out of bounds" around 33M points
                         // per channel, and silently renders incomplete series above that with no error at
@@ -179,20 +189,19 @@
                             // catches this immediately instead of waiting for the harness timeout -
                             // an uncaught throw here doesn't reach page.on('console'), only
                             // page.on('pageerror'), which the harness doesn't listen for.
-                            console.error(
-                                `SciChart data corruption detected: channel ${ch} has ${dataSeries.count()} points, expected ${dataSetSize}`,
-                            )
+                            console.error(`SciChart data corruption detected: ${dataSeries.count()} points, expected ${dataSetSize}`)
                             return
                         }
                     }
 
                     if (maxCapacityTest) {
                         // SciChart specifics in max capacity mode (vs. LCJS / ChartGPU / uPlot):
-                        // - data goes in with XyDataSeries.appendRange per channel, SciChart's own API for adding data.
-                        // - x and y are Float64Array: appendRange takes number[] | Float64Array and stores doubles
+                        // - data goes in with TableDataSeries.appendRangeN (shared X plus every channel's Y in one call),
+                        //   SciChart's own API for adding data.
+                        // - x and y are Float64Array: appendRangeN takes number[] | Float64Array and stores doubles
                         //   (see the note at the top), Float32 y input is not supported.
                         // - "rendered" = sciChartSurface.rendered event (fires after each drawn frame; appendRange invalidates).
-                        // - after input, every channel's point count is verified, because SciChart's wasm engine can silently
+                        // - after input, the point count is verified, because SciChart's wasm engine can silently
                         //   drop data at large sizes (see the note above). A short count fails the run.
                         const waitRendered = () =>
                             new Promise((resolve) => {
@@ -207,23 +216,21 @@
                             const count = Math.min(maxCapacityChunkSize, dataSetSize - start)
                             const cx = new Float64Array(count)
                             for (let i = 0; i < count; i += 1) cx[i] = start + i
+                            const cys = new Array(channels)
                             for (let ch = 0; ch < channels; ch += 1) {
                                 const cy = new Float64Array(count)
                                 let p = prev[ch]
                                 for (let i = 0; i < count; i += 1) cy[i] = p = p + Math.random() * 2 - 1
                                 prev[ch] = p
-                                dataSeriesList[ch].appendRange(cx, cy)
+                                cys[ch] = cy
                             }
+                            dataSeries.appendRangeN(cx, cys)
                             await waitRendered()
                             if (window.maxCapacityInputProgress) window.maxCapacityInputProgress(start + count)
                         }
-                        for (let ch = 0; ch < channels; ch += 1) {
-                            if (dataSeriesList[ch].count() !== dataSetSize) {
-                                console.error(
-                                    `SciChart data corruption detected: channel ${ch} has ${dataSeriesList[ch].count()} points, expected ${dataSetSize}`,
-                                )
-                                return
-                            }
+                        if (dataSeries.count() !== dataSetSize) {
+                            console.error(`SciChart data corruption detected: ${dataSeries.count()} points, expected ${dataSetSize}`)
+                            return
                         }
                         window.loadingTestFinished(window.testStart, window.performance.now())
                         await new Promise((resolve) => setTimeout(resolve, 500))
@@ -250,6 +257,8 @@
                                 // The X values are the same for every channel, so they are generated once per frame into one
                                 // shared array, as in the LCJS test (test-lcjs.html). This keeps the per-frame data generation
                                 // the same in both tests, so the streaming results compare the charts rather than the test code.
+                                // appendRangeN then appends the shared X and every channel's Y in one call, as the LCJS test
+                                // does with one DataSet.appendSamples call.
                                 const dataAppendX = new Float64Array(appendDataPointCount)
                                 const dataAppend = new Array(channels).fill(0).map(() => new Float64Array(appendDataPointCount))
                                 for (let i = 0; i < appendDataPointCount; i += 1) {
@@ -260,12 +269,10 @@
                                         dataAppend[ch][i] = dataSetsY[ch][iSample]
                                     }
                                 }
-                                for (let ch = 0; ch < channels; ch += 1) {
-                                    dataSeriesList[ch].appendRange(dataAppendX, dataAppend[ch])
-                                    if (!fifoSupported) {
-                                        dataSeriesList[ch].removeRange(0, appendDataPointCount)
-                                        xAxis.visibleRange = new NumberRange(x - dataSetSize, x)
-                                    }
+                                dataSeries.appendRangeN(dataAppendX, dataAppend)
+                                if (!fifoSupported) {
+                                    dataSeries.removeRange(0, appendDataPointCount)
+                                    xAxis.visibleRange = new NumberRange(x - dataSetSize, x)
                                 }
 
                                 if (t - tStart > appendTestDurationMs) {
