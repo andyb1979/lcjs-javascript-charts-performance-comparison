@@ -147,10 +147,15 @@
                                 ? new XyScatterRenderableSeries(wasmContext, {
                                       dataSeries,
                                       yArrayFilter: ch,
+                                      // As in the LCJS test: no marker outline (setPointStrokeStyle(emptyLine)) and a different
+                                      // theme colour for each channel ('auto'). The default 1 px dark blue (#3333FF) outline
+                                      // covers most of a 3 px marker, so markers drew nearly black and the harness render check
+                                      // failed at 5M points per channel.
                                       pointMarker: new EllipsePointMarker(wasmContext, {
                                           width: 3,
                                           height: 3,
-                                          fill: 'steelblue',
+                                          fill: 'auto',
+                                          strokeThickness: 0,
                                       }),
                                   })
                                 : feature === 'area'
