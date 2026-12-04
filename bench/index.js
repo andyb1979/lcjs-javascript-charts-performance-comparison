@@ -71,6 +71,8 @@ const browser = await puppeteer.launch({
         '--enable-unsafe-webgpu',
         '--enable-features=Vulkan',
         '--ignore-gpu-blocklist',
+        // On hybrid-GPU machines (laptops, iGPU + dGPU) make Chrome use the discrete GPU rather than its default choice.
+        '--force_high_performance_gpu',
         // Keep rendering at full rate when the window is covered, the screen is locked or the display is off.
         '--disable-backgrounding-occluded-windows',
         '--disable-features=CalculateNativeWinOcclusion',
